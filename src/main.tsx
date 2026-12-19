@@ -1,11 +1,152 @@
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { supabase } from "./supabase";
 import "./style.css";
+
+type Player = {
+  id: string;
+  name: string;
+};
 
 function App() {
   const [screen, setScreen] = useState("home");
+  const [name, setName] = useState("");
   const [roomCode, setRoomCode] = useState("");
+  const [currentRoom, setCurrentRoom] = useState("");
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  async function createGame() {
+    if (!name.trim()) {
+      setError("Введи своё имя");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+
+    const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+    const { data: room, error: roomError } = await supabase
+      .from("rooms")
+      .insert({ code })
+      .select()
+      .single();
+
+    if (roomError || !room) {
+      setError(roomError?.message || "Не удалось создать комнату");
+      setLoading(false);
+      return;
+    }
+
+    const { data: player, error: playerError } = await supabase
+      .from("players")
+      .insert({ room_id: room.id, name: name.trim() })
+      .select()
+      .single();
+
+    if (playerError || !player) {
+      setError(playerError?.message || "Не удалось добавить игрока");
+      setLoading(false);
+      return;
+    }
+
+    setCurrentRoom(code);
+    setPlayers([{ id: player.id, name: player.name }]);
+    setScreen("room");
+    setLoading(false);
+  }
+
+  async function joinGame() {
+    if (!name.trim() || !roomCode.trim()) {
+      setError("Введи имя и код комнаты");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+
+    const code = roomCode.trim().toUpperCase();
+
+    const { data: room, error: roomError } = await supabase
+      .from("rooms")
+      .select("*")
+      .eq("code", code)
+      .single();
+
+    if (roomError || !room) {
+      setError("Комната не найдена");
+      setLoading(false);
+      return;
+    }
+
+    const { data: player, error: playerError } = await supabase
+      .from("players")
+      .insert({ room_id: room.id, name: name.trim() })
+      .select()
+      .single();
+
+    if (playerError || !player) {
+      setError(playerError?.message || "Не удалось войти");
+      setLoading(false);
+      return;
+    }
+
+    setCurrentRoom(code);
+    setPlayers([{ id: player.id, name: player.name }]);
+    setScreen("room");
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    if (!currentRoom) return;
+
+    let channel: ReturnType<typeof supabase.channel>;
+
+    async function loadPlayers() {
+      const { data: room } = await supabase
+        .from("rooms")
+        .select("id")
+        .eq("code", currentRoom)
+        .single();
+
+      if (!room) return;
+
+      async function refresh() {
+        const { data } = await supabase
+          .from("players")
+          .select("id, name")
+          .eq("room_id", room.id)
+          .order("joined_at");
+
+        if (data) setPlayers(data);
+      }
+
+      await refresh();
+
+      channel = supabase
+        .channel(`room-${room.id}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "players",
+            filter: `room_id=eq.${room.id}`
+          },
+          refresh
+        )
+        .subscribe();
+    }
+
+    loadPlayers();
+
+    return () => {
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [currentRoom]);
 
   return (
     <main className="app">
@@ -21,31 +162,23 @@ function App() {
         <section className="home">
           <div className="hero">
             <div className="eyebrow">🎉 PARTY GAME</div>
-            <h1>
-              Насколько хорошо
-              <br />
-              ты знаешь друзей?
-            </h1>
-            <p>
-              Самые неожиданные вопросы,
-              тайные голоса и много смеха.
-            </p>
+            <h1>Насколько хорошо<br />ты знаешь друзей?</h1>
+            <p>Самые неожиданные вопросы, тайные голоса и много смеха.</p>
             <div className="hero-emoji">🎭</div>
           </div>
 
           <div className="buttons">
-            <button
-              className="primary"
-              onClick={() => setScreen("create")}
-            >
-              <span>🎮</span> Создать игру
+            <button className="primary" onClick={() => {
+              setError("");
+              setScreen("create");
+            }}>
+              🎮 Создать игру
             </button>
-
-            <button
-              className="secondary"
-              onClick={() => setScreen("join")}
-            >
-              <span>🚀</span> Присоединиться
+            <button className="secondary" onClick={() => {
+              setError("");
+              setScreen("join");
+            }}>
+              🚀 Присоединиться
             </button>
           </div>
 
@@ -57,43 +190,82 @@ function App() {
         </section>
       )}
 
-      {screen === "create" && (
+      {(screen === "create" || screen === "join") && (
         <section className="panel">
-          <div className="big-emoji">🎮</div>
-          <h1>Создать игру</h1>
-          <p>Скоро здесь появится создание игровой комнаты.</p>
-          <button className="primary" onClick={() => setScreen("home")}>
-            Назад
-          </button>
-        </section>
-      )}
+          <div className="big-emoji">
+            {screen === "create" ? "🎮" : "🚀"}
+          </div>
+          <h1>{screen === "create" ? "Создать игру" : "Войти в игру"}</h1>
 
-      {screen === "join" && (
-        <section className="panel">
-          <div className="big-emoji">🚀</div>
-          <h1>Войти в игру</h1>
-          <p>Введи код комнаты, чтобы присоединиться к друзьям.</p>
           <input
-            value={roomCode}
-            onChange={(e) => setRoomCode(e.target.value)}
-            placeholder="КОД КОМНАТЫ"
-            maxLength={8}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="ТВОЁ ИМЯ"
+            maxLength={20}
           />
+
+          {screen === "join" && (
+            <input
+              value={roomCode}
+              onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+              placeholder="КОД КОМНАТЫ"
+              maxLength={8}
+            />
+          )}
+
+          {error && <p className="error">{error}</p>}
+
           <button
             className="primary"
-            onClick={() => alert("Подключение появится после настройки сервера.")}
+            disabled={loading}
+            onClick={screen === "create" ? createGame : joinGame}
           >
-            Войти
+            {loading ? "Подожди..." : screen === "create" ? "Создать комнату" : "Войти"}
           </button>
-          <button className="back" onClick={() => setScreen("home")}>
+
+          <button className="back" onClick={() => {
+            setError("");
+            setScreen("home");
+          }}>
             Назад
           </button>
         </section>
       )}
 
-      <footer>
-        Сделано для весёлых компаний ❤️
-      </footer>
+      {screen === "room" && (
+        <section className="panel">
+          <div className="big-emoji">🎉</div>
+          <h1>Комната создана!</h1>
+          <p>Отправь друзьям код комнаты:</p>
+          <h1 className="room-code">{currentRoom}</h1>
+          <button
+            className="secondary"
+            onClick={() => navigator.clipboard.writeText(currentRoom)}
+          >
+            📋 Скопировать код
+          </button>
+
+          <h2>Игроки ({players.length})</h2>
+          <div className="player-list">
+            {players.map((player) => (
+              <div className="player" key={player.id}>
+                👤 {player.name}
+              </div>
+            ))}
+          </div>
+
+          <p>Ожидаем остальных игроков...</p>
+          <button className="back" onClick={() => {
+            setCurrentRoom("");
+            setPlayers([]);
+            setScreen("home");
+          }}>
+            Выйти
+          </button>
+        </section>
+      )}
+
+      <footer>Сделано для весёлых компаний ❤️</footer>
     </main>
   );
 }
