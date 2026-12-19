@@ -324,3 +324,27 @@ footer {
     animation: none;
   }
 }
+
+.timer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  margin: 20px 0;
+  border: 1px solid #e8b94f;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #59451c, #302416);
+  color: #ffd76a;
+}
+
+.timer span {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.timer strong {
+  font-size: 24px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
