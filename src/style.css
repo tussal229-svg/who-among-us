@@ -124,6 +124,24 @@ button:active {
   filter: drop-shadow(0 10px 20px #0005);
 }
 
+/* Компактная карточка вопроса */
+.panel > .hero {
+  min-height: 0;
+  padding: 30px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.panel > .hero h2 {
+  font-size: 21px;
+  line-height: 1.4;
+  font-weight: 800;
+  margin: 0;
+  width: 100%;
+}
+
 .buttons {
   display: flex;
   flex-direction: column;
@@ -227,5 +245,9 @@ footer {
 
   .hero-emoji {
     font-size: 65px;
+  }
+
+  .panel > .hero h2 {
+    font-size: 19px;
   }
 }
