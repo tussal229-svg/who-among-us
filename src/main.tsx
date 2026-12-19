@@ -49,6 +49,8 @@ function App() {
   const [roundNumber, setRoundNumber] = useState(1);
   const [votedRound, setVotedRound] = useState(0);
   const [voteResults, setVoteResults] = useState<VoteResult[]>([]);
+  const [votingStartedAt, setVotingStartedAt] = useState<string | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState(30);
 
   const isHost =
     currentPlayerId !== "" && currentPlayerId === hostId;
@@ -128,6 +130,8 @@ function App() {
     setRoundNumber(1);
     setVotedRound(0);
     setVoteResults([]);
+    setVotingStartedAt(null);
+    setSecondsLeft(30);
     setScreen("room");
     setLoading(false);
   }
@@ -190,6 +194,7 @@ function App() {
     setCurrentQuestion(room.current_question || "");
     setPhase(room.phase || "waiting");
     setRoundNumber(room.round_number || 1);
+    setVotingStartedAt(room.voting_started_at || null);
     setScreen("room");
     setLoading(false);
   }
@@ -220,7 +225,7 @@ function App() {
     async function loadRoom() {
       const { data: room, error: roomError } = await supabase
         .from("rooms")
-        .select("id, status, current_question, host_id, phase, round_number")
+        .select("id, status, current_question, host_id, phase, round_number, voting_started_at")
         .eq("code", currentRoom)
         .single();
 
@@ -243,7 +248,7 @@ function App() {
       async function refreshRoom() {
         const { data, error: refreshError } = await supabase
           .from("rooms")
-          .select("status, current_question, host_id, phase, round_number")
+          .select("status, current_question, host_id, phase, round_number, voting_started_at")
           .eq("id", roomId)
           .single();
 
@@ -254,6 +259,7 @@ function App() {
         setHostId(data.host_id || "");
         setPhase(data.phase || "waiting");
         setRoundNumber(data.round_number || 1);
+        setVotingStartedAt(data.voting_started_at || null);
 
         if (data.phase === "results") {
           await loadResults(currentRoom, data.round_number || 1);
@@ -305,6 +311,51 @@ function App() {
     };
   }, [currentRoom]);
 
+  // Таймер синхронизируется по времени, сохранённому в Supabase.
+  useEffect(() => {
+    if (phase !== "voting" || !votingStartedAt || !currentRoom) {
+      setSecondsLeft(30);
+      return;
+    }
+
+    let finishRequested = false;
+
+    async function updateTimer() {
+      const started = new Date(votingStartedAt!).getTime();
+      const remaining = Math.max(
+        0,
+        Math.ceil((started + 30000 - Date.now()) / 1000)
+      );
+
+      setSecondsLeft(remaining);
+
+      if (remaining === 0 && !finishRequested) {
+        finishRequested = true;
+
+        const { error: finishError } = await supabase.rpc(
+          "finish_voting",
+          {
+            p_room_code: currentRoom,
+            p_round_number: roundNumber
+          }
+        );
+
+        if (finishError) {
+          setError("Не удалось завершить голосование: " + finishError.message);
+          finishRequested = false;
+        }
+      }
+    }
+
+    void updateTimer();
+
+    const interval = setInterval(() => {
+      void updateTimer();
+    }, 500);
+
+    return () => clearInterval(interval);
+  }, [currentRoom, phase, roundNumber, votingStartedAt]);
+
   async function toggleReady() {
     if (!currentPlayerId || isHost || loading) return;
 
@@ -346,13 +397,16 @@ function App() {
     const question =
       questions[Math.floor(Math.random() * questions.length)];
 
+    const startedAt = new Date().toISOString();
+
     const { error: updateError } = await supabase
       .from("rooms")
       .update({
         status: "playing",
         current_question: question,
         phase: "voting",
-        round_number: 1
+        round_number: 1,
+        voting_started_at: startedAt
       })
       .eq("code", currentRoom)
       .eq("host_id", currentPlayerId);
@@ -364,6 +418,8 @@ function App() {
       setCurrentQuestion(question);
       setPhase("voting");
       setRoundNumber(1);
+      setVotingStartedAt(startedAt);
+      setSecondsLeft(30);
       setVotedRound(0);
       setVoteResults([]);
     }
@@ -372,7 +428,7 @@ function App() {
   }
 
   async function submitVote(targetId: string) {
-    if (loading || hasVoted) return;
+    if (loading || hasVoted || phase !== "voting") return;
 
     if (targetId === currentPlayerId) {
       setError("Нельзя голосовать за себя");
@@ -408,13 +464,15 @@ function App() {
       questions[Math.floor(Math.random() * questions.length)];
 
     const nextNumber = roundNumber + 1;
+    const startedAt = new Date().toISOString();
 
     const { error: updateError } = await supabase
       .from("rooms")
       .update({
         current_question: question,
         round_number: nextNumber,
-        phase: "voting"
+        phase: "voting",
+        voting_started_at: startedAt
       })
       .eq("code", currentRoom)
       .eq("host_id", currentPlayerId);
@@ -425,6 +483,8 @@ function App() {
       setCurrentQuestion(question);
       setRoundNumber(nextNumber);
       setPhase("voting");
+      setVotingStartedAt(startedAt);
+      setSecondsLeft(30);
       setVotedRound(0);
       setVoteResults([]);
     }
@@ -443,6 +503,8 @@ function App() {
     setRoundNumber(1);
     setVotedRound(0);
     setVoteResults([]);
+    setVotingStartedAt(null);
+    setSecondsLeft(30);
     setError("");
     setScreen("home");
   }
@@ -651,6 +713,13 @@ function App() {
                 <h2>{currentQuestion || "Загружаем вопрос..."}</h2>
               </div>
 
+              {phase === "voting" && (
+                <div className="timer">
+                  <span>⏱️ Осталось времени</span>
+                  <strong>{secondsLeft} сек.</strong>
+                </div>
+              )}
+
               <h2>Игроки ({players.length})</h2>
 
               <div className="player-list">
@@ -679,7 +748,7 @@ function App() {
                             <button
                               className="secondary"
                               key={player.id}
-                              disabled={loading}
+                              disabled={loading || secondsLeft === 0}
                               onClick={() => submitVote(player.id)}
                             >
                               👤 {player.name} — Голосовать
@@ -755,7 +824,7 @@ function App() {
               {error && <p className="error">{error}</p>}
 
               {phase === "voting" && (
-                <p>Голосование завершится, когда проголосуют все.</p>
+                <p>Если все проголосуют раньше, результаты появятся сразу.</p>
               )}
             </>
           )}
