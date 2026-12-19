@@ -322,7 +322,6 @@ const questions = [
   "Кто из вас лучше всех умеет превращать скучный день в интересный?",
   "Кто из вас через много лет будет чаще всех вспоминать эту компанию?"
 ];
-
 function getNextQuestion(used: string[]) {
   let available = questions.filter((question) => !used.includes(question));
 
@@ -542,7 +541,8 @@ function App() {
 
     setFinalResults(data || []);
   }
-    useEffect(() => {
+
+  useEffect(() => {
     if (!currentRoom || !currentPlayerId) return;
 
     let active = true;
@@ -779,8 +779,9 @@ function App() {
 
     const { error: voteError } = await supabase.rpc("submit_vote", {
       p_room_code: currentRoom,
-      p_voted_for: targetId,
-      p_round_number: roundNumber
+      p_round_number: roundNumber,
+      p_voter_id: currentPlayerId,
+      p_voted_for: targetId
     });
 
     if (voteError) {
@@ -1153,17 +1154,6 @@ function App() {
                   <strong>{secondsLeft} сек.</strong>
                 </div>
               )}
-
-              <h2>Игроки ({players.length})</h2>
-
-              <div className="player-list">
-                {players.map((player) => (
-                  <div className="player" key={player.id}>
-                    👤 {player.name}
-                    {player.id === hostId ? " 👑" : ""}
-                  </div>
-                ))}
-              </div>
 
               {phase === "voting" && (
                 <>
