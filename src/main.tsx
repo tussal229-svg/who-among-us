@@ -7,6 +7,7 @@ import "./style.css";
 type Player = {
   id: string;
   name: string;
+  is_ready: boolean;
 };
 
 const questions = [
@@ -33,10 +34,23 @@ function App() {
   const [roomCode, setRoomCode] = useState("");
   const [currentRoom, setCurrentRoom] = useState("");
   const [players, setPlayers] = useState<Player[]>([]);
+  const [currentPlayerId, setCurrentPlayerId] = useState("");
+  const [hostId, setHostId] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [roomStatus, setRoomStatus] = useState("waiting");
   const [currentQuestion, setCurrentQuestion] = useState("");
+
+  const isHost = currentPlayerId !== "" && currentPlayerId === hostId;
+
+  const otherPlayers = players.filter(
+    (player) => player.id !== hostId
+  );
+
+  const allOthersReady =
+    players.length >= 2 &&
+    otherPlayers.length > 0 &&
+    otherPlayers.every((player) => player.is_ready);
 
   async function createGame() {
     if (!name.trim()) {
@@ -63,7 +77,10 @@ function App() {
 
     const { data: player, error: playerError } = await supabase
       .from("players")
-      .insert({ room_id: room.id, name: name.trim() })
+      .insert({
+        room_id: room.id,
+        name: name.trim()
+      })
       .select()
       .single();
 
@@ -73,8 +90,27 @@ function App() {
       return;
     }
 
+    const { error: hostError } = await supabase
+      .from("rooms")
+      .update({ host_id: player.id })
+      .eq("id", room.id);
+
+    if (hostError) {
+      setError("Не удалось назначить ведущего: " + hostError.message);
+      setLoading(false);
+      return;
+    }
+
     setCurrentRoom(code);
-    setPlayers([{ id: player.id, name: player.name }]);
+    setCurrentPlayerId(player.id);
+    setHostId(player.id);
+    setPlayers([
+      {
+        id: player.id,
+        name: player.name,
+        is_ready: false
+      }
+    ]);
     setRoomStatus("waiting");
     setCurrentQuestion("");
     setScreen("room");
@@ -112,7 +148,11 @@ function App() {
 
     const { data: player, error: playerError } = await supabase
       .from("players")
-      .insert({ room_id: room.id, name: name.trim() })
+      .insert({
+        room_id: room.id,
+        name: name.trim(),
+        is_ready: false
+      })
       .select()
       .single();
 
@@ -123,7 +163,15 @@ function App() {
     }
 
     setCurrentRoom(code);
-    setPlayers([{ id: player.id, name: player.name }]);
+    setCurrentPlayerId(player.id);
+    setHostId(room.host_id || "");
+    setPlayers([
+      {
+        id: player.id,
+        name: player.name,
+        is_ready: false
+      }
+    ]);
     setRoomStatus(room.status);
     setCurrentQuestion(room.current_question || "");
     setScreen("room");
@@ -139,7 +187,7 @@ function App() {
     async function loadRoom() {
       const { data: room, error: roomError } = await supabase
         .from("rooms")
-        .select("id, status, current_question")
+        .select("id, status, current_question, host_id")
         .eq("code", currentRoom)
         .single();
 
@@ -147,10 +195,12 @@ function App() {
 
       const roomId = room.id;
 
+      setHostId(room.host_id || "");
+
       async function refreshPlayers() {
         const { data, error: playersError } = await supabase
           .from("players")
-          .select("id, name")
+          .select("id, name, is_ready")
           .eq("room_id", roomId)
           .order("joined_at");
 
@@ -162,13 +212,14 @@ function App() {
       async function refreshRoom() {
         const { data, error: refreshError } = await supabase
           .from("rooms")
-          .select("status, current_question")
+          .select("status, current_question, host_id")
           .eq("id", roomId)
           .single();
 
         if (!cancelled && !refreshError && data) {
           setRoomStatus(data.status);
           setCurrentQuestion(data.current_question || "");
+          setHostId(data.host_id || "");
         }
       }
 
@@ -215,9 +266,38 @@ function App() {
     };
   }, [currentRoom]);
 
+  async function toggleReady() {
+    if (!currentPlayerId || isHost || loading) return;
+
+    const me = players.find(
+      (player) => player.id === currentPlayerId
+    );
+
+    if (!me) return;
+
+    setLoading(true);
+    setError("");
+
+    const { error: updateError } = await supabase
+      .from("players")
+      .update({ is_ready: !me.is_ready })
+      .eq("id", currentPlayerId);
+
+    if (updateError) {
+      setError("Не удалось изменить готовность: " + updateError.message);
+    }
+
+    setLoading(false);
+  }
+
   async function startGame() {
-    if (players.length < 2) {
-      setError("Для игры нужно хотя бы 2 игрока");
+    if (!isHost) {
+      setError("Начать игру может только создатель комнаты");
+      return;
+    }
+
+    if (!allOthersReady) {
+      setError("Дождись, пока все игроки будут готовы");
       return;
     }
 
@@ -233,7 +313,8 @@ function App() {
         status: "playing",
         current_question: question
       })
-      .eq("code", currentRoom);
+      .eq("code", currentRoom)
+      .eq("host_id", currentPlayerId);
 
     if (updateError) {
       setError("Не удалось начать игру: " + updateError.message);
@@ -248,6 +329,8 @@ function App() {
 
   function leaveRoom() {
     setCurrentRoom("");
+    setCurrentPlayerId("");
+    setHostId("");
     setPlayers([]);
     setCurrentQuestion("");
     setRoomStatus("waiting");
@@ -370,9 +453,12 @@ function App() {
           {roomStatus === "waiting" ? (
             <>
               <div className="big-emoji">🎉</div>
-              <h1>Комната создана!</h1>
-              <p>Отправь друзьям код комнаты:</p>
 
+              <h1>
+                {isHost ? "Ты создатель комнаты!" : "Ожидание игры"}
+              </h1>
+
+              <p>Код комнаты:</p>
               <h1 className="room-code">{currentRoom}</h1>
 
               <button
@@ -390,21 +476,57 @@ function App() {
                 {players.map((player) => (
                   <div className="player" key={player.id}>
                     👤 {player.name}
+                    {" — "}
+                    {player.id === hostId
+                      ? "👑 Ведущий"
+                      : player.is_ready
+                        ? "✅ Готов"
+                        : "⏳ Не готов"}
                   </div>
                 ))}
               </div>
 
-              <p>Ожидаем остальных игроков...</p>
+              {isHost ? (
+                <>
+                  <p>
+                    {allOthersReady
+                      ? "Все игроки готовы! Можно начинать."
+                      : "Ожидаем, пока остальные игроки нажмут «Готов»."}
+                  </p>
 
-              {error && <p className="error">{error}</p>}
+                  {players.length < 2 && (
+                    <p>Для начала игры нужен хотя бы один другой игрок.</p>
+                  )}
 
-              <button
-                className="primary"
-                disabled={loading}
-                onClick={startGame}
-              >
-                {loading ? "Запускаем..." : "🚀 Начать игру"}
-              </button>
+                  {error && <p className="error">{error}</p>}
+
+                  <button
+                    className="primary"
+                    disabled={loading || !allOthersReady}
+                    onClick={startGame}
+                  >
+                    {loading ? "Запускаем..." : "🚀 Начать игру"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p>Когда все будут готовы, ведущий начнёт игру.</p>
+
+                  {error && <p className="error">{error}</p>}
+
+                  <button
+                    className="primary"
+                    disabled={loading}
+                    onClick={toggleReady}
+                  >
+                    {loading
+                      ? "Подожди..."
+                      : players.find((p) => p.id === currentPlayerId)?.is_ready
+                        ? "❌ Я пока не готов"
+                        : "✅ Я готов"}
+                  </button>
+                </>
+              )}
             </>
           ) : (
             <>
