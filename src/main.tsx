@@ -324,7 +324,9 @@ const questions = [
 ];
 
 function getNextQuestion(used: string[]) {
-  let available = questions.filter((question) => !used.includes(question));
+  let available = questions.filter(
+    (question) => !used.includes(question)
+  );
 
   if (available.length === 0) {
     available = [...questions];
@@ -793,43 +795,57 @@ function App() {
     return (
     <div className="app">
       {screen === "home" && (
-        <div className="panel">
-          <div className="big-emoji">🎮</div>
-          <div className="eyebrow">ИГРА ДЛЯ КОМПАНИИ</div>
-          <h1>Кто из вас?</h1>
-          <p>Узнайте, что друзья думают друг о друге!</p>
+        <>
+          <div className="topbar">
+            <div className="logo">🎭</div>
+            <div>
+              <div className="brand">КТО ИЗ ВАС?</div>
+              <div className="subtitle">Игра для весёлой компании</div>
+            </div>
+          </div>
 
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Твоё имя"
-            maxLength={20}
-          />
+          <div className="hero">
+            <div className="eyebrow">ИГРА ДЛЯ КОМПАНИИ</div>
+            <h1>Узнай, что друзья думают о тебе!</h1>
+            <p>
+              Отвечайте на интересные вопросы, голосуйте друг за друга
+              и узнайте, кто станет звездой вашей компании.
+            </p>
+            <div className="hero-emoji">🎮</div>
+          </div>
 
-          <button
-            className="primary"
-            disabled={loading}
-            onClick={() => {
-              setError("");
-              setScreen("create");
-            }}
-          >
-            Создать игру
-          </button>
+          <div className="buttons">
+            <button
+              className="primary"
+              onClick={() => {
+                setError("");
+                setScreen("create");
+              }}
+            >
+              🎮 Создать игру
+            </button>
 
-          <button
-            className="secondary"
-            disabled={loading}
-            onClick={() => {
-              setError("");
-              setScreen("join");
-            }}
-          >
-            Присоединиться
-          </button>
+            <button
+              className="secondary"
+              onClick={() => {
+                setError("");
+                setScreen("join");
+              }}
+            >
+              👥 Присоединиться
+            </button>
+          </div>
+
+          <div className="features">
+            <div>🎯 Сотни интересных вопросов</div>
+            <div>👥 Играй с друзьями онлайн</div>
+            <div>🏆 Узнай финальный рейтинг компании</div>
+          </div>
 
           {error && <p className="error">{error}</p>}
-        </div>
+
+          <footer>Собери друзей и узнай, кто из вас!</footer>
+        </>
       )}
 
       {screen === "create" && (
