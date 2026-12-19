@@ -324,9 +324,7 @@ const questions = [
 ];
 
 function getNextQuestion(used: string[]) {
-  let available = questions.filter(
-    (question) => !used.includes(question)
-  );
+  let available = questions.filter((question) => !used.includes(question));
 
   if (available.length === 0) {
     available = [...questions];
@@ -341,6 +339,7 @@ function getNextQuestion(used: string[]) {
     used: [...used, question]
   };
 }
+
 function App() {
   const [screen, setScreen] = useState("home");
   const [name, setName] = useState("");
@@ -363,13 +362,15 @@ function App() {
   const [finalResults, setFinalResults] = useState<FinalResult[]>([]);
   const [showFinishConfirm, setShowFinishConfirm] = useState(false);
 
-  const isHost = currentPlayerId === hostId;
+  const isHost =
+    currentPlayerId !== "" && currentPlayerId === hostId;
 
   const otherPlayers = players.filter(
-    (player) => player.id !== currentPlayerId
+    (player) => player.id !== hostId
   );
 
   const allOthersReady =
+    players.length >= 2 &&
     otherPlayers.length > 0 &&
     otherPlayers.every((player) => player.is_ready);
 
@@ -388,10 +389,7 @@ function App() {
 
     const { data: room, error: roomError } = await supabase
       .from("rooms")
-      .insert({
-        code,
-        used_questions: []
-      })
+      .insert({ code, used_questions: [] })
       .select()
       .single();
 
@@ -412,15 +410,21 @@ function App() {
       .single();
 
     if (playerError || !player) {
-      setError(playerError?.message || "Не удалось создать игрока");
+      setError(playerError?.message || "Не удалось добавить игрока");
       setLoading(false);
       return;
     }
 
-    await supabase
+    const { error: hostError } = await supabase
       .from("rooms")
       .update({ host_id: player.id })
       .eq("id", room.id);
+
+    if (hostError) {
+      setError("Не удалось назначить ведущего: " + hostError.message);
+      setLoading(false);
+      return;
+    }
 
     setCurrentRoom(code);
     setRoomCode(code);
@@ -428,8 +432,16 @@ function App() {
     setHostId(player.id);
     setPlayers([player]);
     setRoomStatus("waiting");
+    setCurrentQuestion("");
     setPhase("waiting");
+    setRoundNumber(1);
+    setVotedRound(0);
+    setVoteResults([]);
+    setVotingStartedAt(null);
+    setSecondsLeft(30);
+    setUsedQuestions([]);
     setFinalResults([]);
+    setShowFinishConfirm(false);
     setScreen("room");
     setLoading(false);
   }
@@ -483,10 +495,15 @@ function App() {
     setCurrentPlayerId(player.id);
     setHostId(room.host_id || "");
     setRoomStatus(room.status);
-    setPhase(room.phase || "waiting");
     setCurrentQuestion(room.current_question || "");
+    setPhase(room.phase || "waiting");
     setRoundNumber(room.round_number || 1);
+    setVotingStartedAt(room.voting_started_at || null);
     setUsedQuestions(room.used_questions || []);
+    setVotedRound(0);
+    setVoteResults([]);
+    setFinalResults([]);
+    setShowFinishConfirm(false);
     setScreen("room");
     setLoading(false);
   }
@@ -525,8 +542,7 @@ function App() {
 
     setFinalResults(data || []);
   }
-
-  useEffect(() => {
+    useEffect(() => {
     if (!currentRoom || !currentPlayerId) return;
 
     let active = true;
@@ -559,7 +575,7 @@ function App() {
 
       const { data: playerData } = await supabase
         .from("players")
-        .select("*")
+        .select("id, name, is_ready")
         .eq("room_id", data.id)
         .order("joined_at", { ascending: true });
 
@@ -578,7 +594,7 @@ function App() {
       }
     }
 
-    refreshRoom();
+    void refreshRoom();
 
     const channel = supabase
       .channel("room-" + currentRoom)
@@ -590,7 +606,7 @@ function App() {
           table: "rooms"
         },
         () => {
-          refreshRoom();
+          void refreshRoom();
         }
       )
       .on(
@@ -601,62 +617,110 @@ function App() {
           table: "players"
         },
         () => {
-          refreshRoom();
+          void refreshRoom();
         }
       )
       .subscribe();
 
     return () => {
       active = false;
-      supabase.removeChannel(channel);
+      void supabase.removeChannel(channel);
     };
   }, [currentRoom, currentPlayerId]);
 
   useEffect(() => {
-    if (phase !== "voting" || !votingStartedAt) return;
-
-    const updateTimer = () => {
-      const start = new Date(votingStartedAt).getTime();
-      const elapsed = Math.floor((Date.now() - start) / 1000);
-      const left = Math.max(0, 30 - elapsed);
-
-      setSecondsLeft(left);
-    };
-
-    updateTimer();
-
-    const timer = setInterval(updateTimer, 1000);
-
-    return () => clearInterval(timer);
-  }, [phase, votingStartedAt]);
-
-  useEffect(() => {
-    if (phase !== "voting" || secondsLeft > 0 || !currentRoom) return;
-
-    async function finishVoting() {
-      await supabase.rpc("finish_voting", {
-        p_room_code: currentRoom,
-        p_round_number: roundNumber
-      });
+    if (phase !== "voting" || !votingStartedAt || !currentRoom) {
+      setSecondsLeft(30);
+      return;
     }
 
-    finishVoting();
-  }, [phase, secondsLeft, currentRoom, roundNumber]);
+    let finishRequested = false;
+
+    async function updateTimer() {
+      const started = new Date(votingStartedAt!).getTime();
+      const remaining = Math.max(
+        0,
+        Math.ceil((started + 30000 - Date.now()) / 1000)
+      );
+
+      setSecondsLeft(remaining);
+
+      if (remaining === 0 && !finishRequested) {
+        finishRequested = true;
+
+        const { error: finishError } = await supabase.rpc("finish_voting", {
+          p_room_code: currentRoom,
+          p_round_number: roundNumber
+        });
+
+        if (finishError) {
+          setError(
+            "Не удалось завершить голосование: " + finishError.message
+          );
+          finishRequested = false;
+        }
+      }
+    }
+
+    void updateTimer();
+
+    const interval = setInterval(() => {
+      void updateTimer();
+    }, 500);
+
+    return () => clearInterval(interval);
+  }, [currentRoom, phase, roundNumber, votingStartedAt]);
 
   async function toggleReady() {
-    const me = players.find((player) => player.id === currentPlayerId);
+    if (!currentPlayerId || isHost || loading) return;
 
-    if (!me || isHost || loading) return;
+    const me = players.find(
+      (player) => player.id === currentPlayerId
+    );
+
+    if (!me) return;
+
+    const newReadyState = !me.is_ready;
 
     setLoading(true);
+    setError("");
 
-    const { error: readyError } = await supabase
+    setPlayers((prev) =>
+      prev.map((player) =>
+        player.id === currentPlayerId
+          ? { ...player, is_ready: newReadyState }
+          : player
+      )
+    );
+
+    const { data, error: updateError } = await supabase
       .from("players")
-      .update({ is_ready: !me.is_ready })
-      .eq("id", currentPlayerId);
+      .update({ is_ready: newReadyState })
+      .eq("id", currentPlayerId)
+      .select("id, is_ready")
+      .single();
 
-    if (readyError) {
-      setError(readyError.message);
+    if (updateError || !data) {
+      setPlayers((prev) =>
+        prev.map((player) =>
+          player.id === currentPlayerId
+            ? { ...player, is_ready: me.is_ready }
+            : player
+        )
+      );
+
+      setError(
+        "Не удалось изменить готовность: " +
+        (updateError?.message || "Игрок не найден")
+      );
+    } else {
+      setPlayers((prev) =>
+        prev.map((player) =>
+          player.id === currentPlayerId
+            ? { ...player, is_ready: data.is_ready }
+            : player
+        )
+      );
     }
 
     setLoading(false);
@@ -669,43 +733,58 @@ function App() {
     setError("");
 
     const next = getNextQuestion(usedQuestions);
+    const startedAt = new Date().toISOString();
 
-    const { error: startError } = await supabase
+    const { error: updateError } = await supabase
       .from("rooms")
       .update({
         status: "playing",
-        phase: "voting",
         current_question: next.question,
+        phase: "voting",
         round_number: 1,
-        used_questions: next.used,
-        voting_started_at: new Date().toISOString()
+        voting_started_at: startedAt,
+        used_questions: next.used
       })
-      .eq("code", currentRoom);
+      .eq("code", currentRoom)
+      .eq("host_id", currentPlayerId);
 
-    if (startError) {
-      setError(startError.message);
+    if (updateError) {
+      setError("Не удалось начать игру: " + updateError.message);
     } else {
-      setFinalResults([]);
+      setRoomStatus("playing");
+      setCurrentQuestion(next.question);
+      setPhase("voting");
+      setRoundNumber(1);
+      setVotingStartedAt(startedAt);
+      setSecondsLeft(30);
       setVotedRound(0);
+      setVoteResults([]);
+      setFinalResults([]);
+      setUsedQuestions(next.used);
     }
 
     setLoading(false);
   }
 
-  async function submitVote(playerId: string) {
-    if (hasVoted || loading || playerId === currentPlayerId) return;
+  async function submitVote(targetId: string) {
+    if (loading || hasVoted || phase !== "voting") return;
+
+    if (targetId === currentPlayerId) {
+      setError("Нельзя голосовать за себя");
+      return;
+    }
 
     setLoading(true);
     setError("");
 
     const { error: voteError } = await supabase.rpc("submit_vote", {
       p_room_code: currentRoom,
-      p_voted_for: playerId,
+      p_voted_for: targetId,
       p_round_number: roundNumber
     });
 
     if (voteError) {
-      setError(voteError.message);
+      setError("Не удалось отправить голос: " + voteError.message);
     } else {
       setVotedRound(roundNumber);
     }
@@ -720,23 +799,34 @@ function App() {
     setError("");
 
     const next = getNextQuestion(usedQuestions);
+    const nextNumber = roundNumber + 1;
+    const startedAt = new Date().toISOString();
 
-    const { error: nextError } = await supabase
+    const { error: updateError } = await supabase
       .from("rooms")
       .update({
-        phase: "voting",
         current_question: next.question,
-        round_number: roundNumber + 1,
-        used_questions: next.used,
-        voting_started_at: new Date().toISOString()
+        round_number: nextNumber,
+        phase: "voting",
+        voting_started_at: startedAt,
+        used_questions: next.used
       })
-      .eq("code", currentRoom);
+      .eq("code", currentRoom)
+      .eq("host_id", currentPlayerId);
 
-    if (nextError) {
-      setError(nextError.message);
+    if (updateError) {
+      setError(
+        "Не удалось начать следующий раунд: " + updateError.message
+      );
     } else {
+      setCurrentQuestion(next.question);
+      setRoundNumber(nextNumber);
+      setPhase("voting");
+      setVotingStartedAt(startedAt);
+      setSecondsLeft(30);
       setVotedRound(0);
       setVoteResults([]);
+      setUsedQuestions(next.used);
     }
 
     setLoading(false);
@@ -769,49 +859,51 @@ function App() {
     setLoading(false);
   }
 
-  async function leaveRoom() {
+  function leaveRoom() {
     if (loading) return;
-
-    setLoading(true);
-
-    await supabase
-      .from("players")
-      .delete()
-      .eq("id", currentPlayerId);
 
     setCurrentRoom("");
     setCurrentPlayerId("");
     setHostId("");
     setPlayers([]);
     setCurrentQuestion("");
-    setVoteResults([]);
-    setFinalResults([]);
-    setShowFinishConfirm(false);
     setRoomStatus("waiting");
     setPhase("waiting");
+    setRoundNumber(1);
+    setVotedRound(0);
+    setVoteResults([]);
+    setFinalResults([]);
+    setVotingStartedAt(null);
+    setSecondsLeft(30);
+    setUsedQuestions([]);
+    setShowFinishConfirm(false);
+    setError("");
     setScreen("home");
-    setLoading(false);
   }
-    return (
-    <div className="app">
-      {screen === "home" && (
-        <>
-          <div className="topbar">
-            <div className="logo">🎭</div>
-            <div>
-              <div className="brand">КТО ИЗ ВАС?</div>
-              <div className="subtitle">Игра для весёлой компании</div>
-            </div>
-          </div>
 
+  return (
+    <main className="app">
+      <header className="topbar">
+        <div className="logo">👀</div>
+        <div>
+          <div className="brand">КТО ИЗ ВАС?</div>
+          <div className="subtitle">Игра для своей компании</div>
+        </div>
+      </header>
+
+      {screen === "home" && (
+        <section className="home">
           <div className="hero">
-            <div className="eyebrow">ИГРА ДЛЯ КОМПАНИИ</div>
-            <h1>Узнай, что друзья думают о тебе!</h1>
+            <div className="eyebrow">🎉 PARTY GAME</div>
+            <h1>
+              Насколько хорошо
+              <br />
+              ты знаешь друзей?
+            </h1>
             <p>
-              Отвечайте на интересные вопросы, голосуйте друг за друга
-              и узнайте, кто станет звездой вашей компании.
+              Самые неожиданные вопросы, тайные голоса и много смеха.
             </p>
-            <div className="hero-emoji">🎮</div>
+            <div className="hero-emoji">🎭</div>
           </div>
 
           <div className="buttons">
@@ -832,88 +924,75 @@ function App() {
                 setScreen("join");
               }}
             >
-              👥 Присоединиться
+              🚀 Присоединиться
             </button>
           </div>
 
           <div className="features">
-            <div>🎯 Сотни интересных вопросов</div>
-            <div>👥 Играй с друзьями онлайн</div>
-            <div>🏆 Узнай финальный рейтинг компании</div>
+            <div>🕵️ Тайное голосование</div>
+            <div>😂 Смешные вопросы</div>
+            <div>👥 Игра с друзьями</div>
           </div>
 
           {error && <p className="error">{error}</p>}
-
-          <footer>Собери друзей и узнай, кто из вас!</footer>
-        </>
+        </section>
       )}
 
-      {screen === "create" && (
-        <div className="panel">
-          <div className="big-emoji">👑</div>
-          <h1>Создать игру</h1>
-          <p>Ты станешь ведущим этой комнаты.</p>
+      {(screen === "create" || screen === "join") && (
+        <section className="panel">
+          <div className="big-emoji">
+            {screen === "create" ? "🎮" : "🚀"}
+          </div>
+
+          <h1>
+            {screen === "create" ? "Создать игру" : "Войти в игру"}
+          </h1>
 
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Твоё имя"
+            placeholder="ТВОЁ ИМЯ"
             maxLength={20}
           />
+
+          {screen === "join" && (
+            <input
+              value={roomCode}
+              onChange={(e) =>
+                setRoomCode(e.target.value.toUpperCase())
+              }
+              placeholder="КОД КОМНАТЫ"
+              maxLength={8}
+            />
+          )}
+
+          {error && <p className="error">{error}</p>}
 
           <button
             className="primary"
             disabled={loading}
-            onClick={createGame}
+            onClick={screen === "create" ? createGame : joinGame}
           >
-            {loading ? "Создаём..." : "Создать комнату"}
+            {loading
+              ? "Подожди..."
+              : screen === "create"
+              ? "Создать комнату"
+              : "Войти"}
           </button>
-
-          <button className="back" onClick={() => setScreen("home")}>
-            Назад
-          </button>
-
-          {error && <p className="error">{error}</p>}
-        </div>
-      )}
-
-      {screen === "join" && (
-        <div className="panel">
-          <div className="big-emoji">🚪</div>
-          <h1>Войти в игру</h1>
-
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Твоё имя"
-            maxLength={20}
-          />
-
-          <input
-            value={roomCode}
-            onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-            placeholder="Код комнаты"
-            maxLength={6}
-          />
 
           <button
-            className="primary"
-            disabled={loading}
-            onClick={joinGame}
+            className="back"
+            onClick={() => {
+              setError("");
+              setScreen("home");
+            }}
           >
-            {loading ? "Входим..." : "Войти"}
-          </button>
-
-          <button className="back" onClick={() => setScreen("home")}>
             Назад
           </button>
-
-          {error && <p className="error">{error}</p>}
-        </div>
+        </section>
       )}
-
-      {screen === "room" && (
-        <div className="panel">
+            {screen === "room" && (
+        <section className="panel">
           {roomStatus === "finished" ? (
             <>
               <div className="big-emoji">🏆</div>
@@ -934,7 +1013,8 @@ function App() {
                     const rank =
                       previousScore === player.vote_count
                         ? finalResults.findIndex(
-                            (item) => item.vote_count === player.vote_count
+                            (item) =>
+                              item.vote_count === player.vote_count
                           ) + 1
                         : index + 1;
 
@@ -962,7 +1042,9 @@ function App() {
                         <strong>{player.vote_count} очков</strong>
 
                         {rank === 1 && (
-                          <span className="winner-label">ПОБЕДИТЕЛЬ</span>
+                          <span className="winner-label">
+                            ПОБЕДИТЕЛЬ
+                          </span>
                         )}
                       </div>
                     );
@@ -980,9 +1062,9 @@ function App() {
             </>
           ) : roomStatus === "waiting" ? (
             <>
-              <div className="big-emoji">🎮</div>
+              <div className="big-emoji">🎉</div>
               <div className="eyebrow">КОМНАТА ОЖИДАНИЯ</div>
-              <h1>Кто из вас?</h1>
+              <h1>{isHost ? "Ты создатель комнаты!" : "Ожидание игры"}</h1>
 
               <p>Код комнаты:</p>
               <div className="room-code">{currentRoom}</div>
@@ -990,7 +1072,7 @@ function App() {
               <button
                 className="secondary"
                 onClick={() => {
-                  navigator.clipboard.writeText(currentRoom);
+                  void navigator.clipboard.writeText(currentRoom);
                 }}
               >
                 📋 Скопировать код
@@ -1001,8 +1083,7 @@ function App() {
               <div className="player-list">
                 {players.map((player) => (
                   <div className="player" key={player.id}>
-                    <span>{player.name}</span>
-
+                    <span>👤 {player.name}</span>
                     <span>
                       {player.id === hostId
                         ? "👑 Ведущий"
@@ -1014,74 +1095,107 @@ function App() {
                 ))}
               </div>
 
-              {!isHost && (
-                <button
-                  className="primary"
-                  disabled={loading}
-                  onClick={toggleReady}
-                >
-                  {players.find((p) => p.id === currentPlayerId)?.is_ready
-                    ? "Не готов"
-                    : "Я готов"}
-                </button>
-              )}
+              {isHost ? (
+                <>
+                  <p>
+                    {allOthersReady
+                      ? "Все игроки готовы! Можно начинать."
+                      : "Ожидаем готовности остальных игроков."}
+                  </p>
 
-              {isHost && (
-                <button
-                  className="primary"
-                  disabled={!allOthersReady || loading}
-                  onClick={startGame}
-                >
-                  {loading ? "Запускаем..." : "Начать игру"}
-                </button>
-              )}
+                  {players.length < 2 && (
+                    <p>Для начала нужен хотя бы один другой игрок.</p>
+                  )}
 
-              {isHost && otherPlayers.length === 0 && (
-                <p>Для начала игры нужен хотя бы ещё один игрок.</p>
+                  <button
+                    className="primary"
+                    disabled={loading || !allOthersReady}
+                    onClick={startGame}
+                  >
+                    {loading ? "Запускаем..." : "🚀 Начать игру"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p>Когда все будут готовы, ведущий начнёт игру.</p>
+
+                  <button
+                    className="primary"
+                    disabled={loading}
+                    onClick={toggleReady}
+                  >
+                    {loading
+                      ? "Подожди..."
+                      : players.find(
+                          (player) => player.id === currentPlayerId
+                        )?.is_ready
+                      ? "❌ Я пока не готов"
+                      : "✅ Я готов"}
+                  </button>
+                </>
               )}
 
               {error && <p className="error">{error}</p>}
-
-              <button className="back" onClick={leaveRoom}>
-                Выйти из комнаты
-              </button>
             </>
           ) : (
             <>
+              <div className="big-emoji">🎭</div>
               <div className="eyebrow">РАУНД {roundNumber}</div>
-              <h1>{currentQuestion}</h1>
+              <h1>Кто из вас?</h1>
+
+              <div className="hero">
+                <h2>{currentQuestion || "Загружаем вопрос..."}</h2>
+              </div>
+
+              {phase === "voting" && (
+                <div className="timer">
+                  <span>⏱️ Осталось времени</span>
+                  <strong>{secondsLeft} сек.</strong>
+                </div>
+              )}
+
+              <h2>Игроки ({players.length})</h2>
+
+              <div className="player-list">
+                {players.map((player) => (
+                  <div className="player" key={player.id}>
+                    👤 {player.name}
+                    {player.id === hostId ? " 👑" : ""}
+                  </div>
+                ))}
+              </div>
 
               {phase === "voting" && (
                 <>
-                  <div className="timer">
-                    ⏱ {secondsLeft} сек.
-                  </div>
+                  <h2>🗳️ Голосование</h2>
 
-                  <p>Кто больше всего подходит под этот вопрос?</p>
-
-                  <div className="player-list">
-                    {players
-                      .filter((player) => player.id !== currentPlayerId)
-                      .map((player) => (
-                        <button
-                          className="vote-button"
-                          key={player.id}
-                          disabled={hasVoted || loading}
-                          onClick={() => submitVote(player.id)}
-                        >
-                          {player.name}
-                        </button>
-                      ))}
-                  </div>
-
-                  {hasVoted && (
+                  {hasVoted ? (
                     <p className="success">
-                      ✅ Твой голос принят!
+                      ✅ Твой голос принят! Ждём остальных игроков.
                     </p>
-                  )}
+                  ) : (
+                    <>
+                      <p>Выбери игрока, за которого голосуешь:</p>
 
-                  {!hasVoted && (
-                    <p>Выбери одного игрока. На голосование есть 30 секунд.</p>
+                      <div className="player-list">
+                        {players
+                          .filter(
+                            (player) => player.id !== currentPlayerId
+                          )
+                          .map((player) => (
+                            <button
+                              className="secondary vote-button"
+                              key={player.id}
+                              disabled={
+                                loading || secondsLeft === 0
+                              }
+                              onClick={() => submitVote(player.id)}
+                            >
+                              👤 {player.name} — Голосовать
+                            </button>
+                          ))}
+                      </div>
+                    </>
                   )}
                 </>
               )}
@@ -1089,89 +1203,129 @@ function App() {
               {phase === "results" && (
                 <>
                   <div className="big-emoji">📊</div>
-                  <h2>Результаты раунда</h2>
+                  <h2>🏆 Результаты голосования</h2>
 
                   <div className="player-list">
-                    {players
-                      .map((player) => ({
-                        ...player,
-                        votes:
-                          voteResults.find(
-                            (result) => result.player_id === player.id
-                          )?.vote_count || 0
-                      }))
-                      .sort((a, b) => b.votes - a.votes)
-                      .map((player, index) => (
-                        <div className="player" key={player.id}>
-                          <span>
-                            {index + 1}. {player.name}
-                          </span>
-                          <strong>{player.votes} голосов</strong>
-                        </div>
-                      ))}
+                    {(() => {
+                      const results = players
+                        .map((player) => ({
+                          ...player,
+                          votes: Number(
+                            voteResults.find(
+                              (result) =>
+                                result.player_id === player.id
+                            )?.vote_count || 0
+                          )
+                        }))
+                        .sort((a, b) => b.votes - a.votes);
+
+                      const maxVotes = Math.max(
+                        0,
+                        ...results.map((player) => player.votes)
+                      );
+
+                      return results.map((player) => {
+                        const winner =
+                          maxVotes > 0 && player.votes === maxVotes;
+
+                        return (
+                          <div
+                            className={`player ${
+                              winner ? "player-winner" : ""
+                            }`}
+                            key={player.id}
+                          >
+                            {winner ? "🏆 " : "👤 "}
+                            {player.name}
+                            {winner ? " 👑" : ""}
+                            {" — "}
+                            {player.votes} голосов
+
+                            {winner && (
+                              <span className="winner-label">
+                                ЛИДЕР
+                              </span>
+                            )}
+                          </div>
+                        );
+                      });
+                    })()}
                   </div>
 
-                  {isHost && (
+                  {isHost ? (
                     <button
                       className="primary"
                       disabled={loading}
                       onClick={nextRound}
                     >
-                      {loading ? "Загружаем..." : "Следующий раунд"}
-                    </button>
-                  )}
-
-                  {!isHost && (
-                    <p>Ожидаем следующего раунда от ведущего...</p>
-                  )}
-                </>
-              )}
-
-              {isHost && (phase === "voting" || phase === "results") && (
-                <>
-                  {!showFinishConfirm ? (
-                    <button
-                      className="secondary"
-                      disabled={loading}
-                      onClick={() => setShowFinishConfirm(true)}
-                    >
-                      🏁 Завершить игру
+                      {loading ? "Подожди..." : "➡️ Следующий раунд"}
                     </button>
                   ) : (
-                    <div className="player-list">
-                      <p>
-                        Точно завершить игру и показать итоговый рейтинг
-                        всем игрокам?
-                      </p>
-
-                      <button
-                        className="primary"
-                        disabled={loading}
-                        onClick={finishGame}
-                      >
-                        {loading
-                          ? "Завершаем..."
-                          : "Да, завершить игру"}
-                      </button>
-
-                      <button
-                        className="back"
-                        disabled={loading}
-                        onClick={() => setShowFinishConfirm(false)}
-                      >
-                        Отмена
-                      </button>
-                    </div>
+                    <p>
+                      Ожидаем, пока ведущий начнёт следующий раунд.
+                    </p>
                   )}
                 </>
               )}
 
+              {isHost &&
+                (phase === "voting" || phase === "results") && (
+                  <>
+                    {!showFinishConfirm ? (
+                      <button
+                        className="secondary"
+                        disabled={loading}
+                        onClick={() => setShowFinishConfirm(true)}
+                      >
+                        🏁 Завершить игру
+                      </button>
+                    ) : (
+                      <div className="finish-confirm">
+                        <p>
+                          Точно завершить игру и показать итоговый
+                          рейтинг всем игрокам?
+                        </p>
+
+                        <button
+                          className="primary"
+                          disabled={loading}
+                          onClick={finishGame}
+                        >
+                          {loading
+                            ? "Завершаем..."
+                            : "Да, завершить игру"}
+                        </button>
+
+                        <button
+                          className="back"
+                          disabled={loading}
+                          onClick={() => setShowFinishConfirm(false)}
+                        >
+                          Отмена
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+
               {error && <p className="error">{error}</p>}
+
+              {phase === "voting" && (
+                <p>
+                  Если все проголосуют раньше, результаты появятся сразу.
+                </p>
+              )}
             </>
           )}
-        </div>
+
+          <button className="back" onClick={leaveRoom}>
+            Выйти
+          </button>
+        </section>
       )}
-    </div>
+
+      <footer>Сделано для весёлых компаний ❤️</footer>
+    </main>
   );
 }
 
