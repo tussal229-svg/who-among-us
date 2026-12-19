@@ -31,6 +31,10 @@ button {
   transition: transform 0.2s, filter 0.2s;
 }
 
+button:hover {
+  filter: brightness(1.12);
+}
+
 button:active {
   transform: scale(0.97);
 }
@@ -124,7 +128,6 @@ button:active {
   filter: drop-shadow(0 10px 20px #0005);
 }
 
-/* Компактная карточка вопроса */
 .panel > .hero {
   min-height: 0;
   padding: 30px 22px;
@@ -222,6 +225,11 @@ button:active {
   outline: none;
 }
 
+.panel input:focus {
+  border-color: #a855f7;
+  box-shadow: 0 0 0 3px #a855f722;
+}
+
 .back {
   display: block;
   background: none;
@@ -238,18 +246,26 @@ footer {
   padding-top: 35px;
 }
 
-@media (max-width: 360px) {
-  .hero h1 {
-    font-size: 25px;
-  }
+/* Игроки */
 
-  .hero-emoji {
-    font-size: 65px;
-  }
+.player-list {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin: 20px 0;
+}
 
-  .panel > .hero h2 {
-    font-size: 19px;
-  }
+.player {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 15px;
+  background: #ffffff0d;
+  border: 1px solid #ffffff16;
+  color: #fff;
+  text-align: left;
 }
 
 .player-winner {
@@ -257,6 +273,9 @@ footer {
   border: 1px solid #e8b94f !important;
   box-shadow: 0 0 20px #e8b94f33;
   position: relative;
+  animation: winnerAppear 0.7s ease-out both,
+             winnerGlow 2s ease-in-out infinite alternate;
+  transform-origin: center;
 }
 
 .winner-label {
@@ -269,13 +288,105 @@ footer {
   font-size: 10px;
   font-weight: 900;
   letter-spacing: 1px;
+  animation: labelPulse 1.2s ease-in-out infinite alternate;
 }
 
-/* Анимация появления лидера */
-.player-winner {
-  animation: winnerAppear 0.7s ease-out both,
-             winnerGlow 2s ease-in-out infinite alternate;
-  transform-origin: center;
+.room-code {
+  display: inline-block;
+  padding: 14px 25px;
+  margin: 10px 0 20px;
+  border-radius: 15px;
+  background: #a855f722;
+  border: 1px solid #a855f766;
+  color: #d9b8ff;
+  font-size: 25px;
+  font-weight: 900;
+  letter-spacing: 5px;
+}
+
+/* Таймер */
+
+.timer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  margin: 20px 0;
+  border: 1px solid #e8b94f;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #59451c, #302416);
+  color: #ffd76a;
+}
+
+.timer span {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.timer strong {
+  font-size: 24px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Финальный рейтинг */
+
+.final-ranking {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 25px 0;
+}
+
+.final-ranking .player {
+  min-height: 65px;
+}
+
+.final-ranking .player:first-child {
+  border-color: #e8b94f;
+  background: linear-gradient(135deg, #59451c, #302416);
+}
+
+.final-ranking .player strong {
+  color: #ffd76a;
+  font-size: 19px;
+}
+
+.finish-confirm {
+  margin-top: 20px;
+  padding: 20px;
+  border-radius: 18px;
+  background: #30204c;
+  border: 1px solid #a855f766;
+  text-align: center;
+}
+
+.finish-confirm p {
+  color: #c9bed9;
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 12px 0;
+}
+
+.error {
+  margin: 15px 0;
+  padding: 13px;
+  border-radius: 12px;
+  color: #ff9aab;
+  background: #ff425522;
+  border: 1px solid #ff425544;
+  font-size: 12px;
+}
+
+.success {
+  margin: 15px 0;
+  padding: 13px;
+  border-radius: 12px;
+  color: #91e8b0;
+  background: #36c97818;
+  border: 1px solid #36c97844;
+  font-size: 12px;
 }
 
 @keyframes winnerAppear {
@@ -302,11 +413,6 @@ footer {
   }
 }
 
-/* Пульсация надписи ЛИДЕР */
-.winner-label {
-  animation: labelPulse 1.2s ease-in-out infinite alternate;
-}
-
 @keyframes labelPulse {
   from {
     box-shadow: 0 0 3px #ffd76a33;
@@ -318,6 +424,24 @@ footer {
   }
 }
 
+@media (max-width: 360px) {
+  .hero h1 {
+    font-size: 25px;
+  }
+
+  .hero-emoji {
+    font-size: 65px;
+  }
+
+  .panel > .hero h2 {
+    font-size: 19px;
+  }
+
+  .app {
+    padding: 20px 16px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .player-winner,
   .winner-label {
@@ -325,26 +449,3 @@ footer {
   }
 }
 
-.timer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 16px 20px;
-  margin: 20px 0;
-  border: 1px solid #e8b94f;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #59451c, #302416);
-  color: #ffd76a;
-}
-
-.timer span {
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.timer strong {
-  font-size: 24px;
-  font-weight: 900;
-  font-variant-numeric: tabular-nums;
-}
