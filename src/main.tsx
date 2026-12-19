@@ -9,6 +9,24 @@ type Player = {
   name: string;
 };
 
+const questions = [
+  "Кто из вас первым станет миллионером?",
+  "Кто из вас чаще всего опаздывает?",
+  "Кто из вас дольше всех продержится на необитаемом острове?",
+  "Кто из вас первым станет знаменитым?",
+  "Кто из вас чаще всего попадает в неловкие ситуации?",
+  "Кто из вас лучше всех умеет хранить секреты?",
+  "Кто из вас спонтанно уедет в другую страну?",
+  "Кто из вас первым заснёт на вечеринке?",
+  "Кто из вас чаще всего смеётся не вовремя?",
+  "Кто из вас сможет прожить неделю без телефона?",
+  "Кто из вас станет самым известным блогером?",
+  "Кто из вас чаще всего забывает важные вещи?",
+  "Кто из вас первым женится или выйдет замуж?",
+  "Кто из вас лучше всех умеет выкручиваться?",
+  "Кто из вас может случайно раскрыть секрет?"
+];
+
 function App() {
   const [screen, setScreen] = useState("home");
   const [name, setName] = useState("");
@@ -17,6 +35,8 @@ function App() {
   const [players, setPlayers] = useState<Player[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [roomStatus, setRoomStatus] = useState("waiting");
+  const [currentQuestion, setCurrentQuestion] = useState("");
 
   async function createGame() {
     if (!name.trim()) {
@@ -55,6 +75,8 @@ function App() {
 
     setCurrentRoom(code);
     setPlayers([{ id: player.id, name: player.name }]);
+    setRoomStatus("waiting");
+    setCurrentQuestion("");
     setScreen("room");
     setLoading(false);
   }
@@ -82,6 +104,12 @@ function App() {
       return;
     }
 
+    if (room.status !== "waiting") {
+      setError("Игра уже началась");
+      setLoading(false);
+      return;
+    }
+
     const { data: player, error: playerError } = await supabase
       .from("players")
       .insert({ room_id: room.id, name: name.trim() })
@@ -96,6 +124,8 @@ function App() {
 
     setCurrentRoom(code);
     setPlayers([{ id: player.id, name: player.name }]);
+    setRoomStatus(room.status);
+    setCurrentQuestion(room.current_question || "");
     setScreen("room");
     setLoading(false);
   }
@@ -106,10 +136,10 @@ function App() {
     let channel: ReturnType<typeof supabase.channel> | undefined;
     let cancelled = false;
 
-    async function loadPlayers() {
+    async function loadRoom() {
       const { data: room, error: roomError } = await supabase
         .from("rooms")
-        .select("id")
+        .select("id, status, current_question")
         .eq("code", currentRoom)
         .single();
 
@@ -117,7 +147,7 @@ function App() {
 
       const roomId = room.id;
 
-      async function refresh() {
+      async function refreshPlayers() {
         const { data, error: playersError } = await supabase
           .from("players")
           .select("id, name")
@@ -129,7 +159,20 @@ function App() {
         }
       }
 
-      await refresh();
+      async function refreshRoom() {
+        const { data, error: refreshError } = await supabase
+          .from("rooms")
+          .select("status, current_question")
+          .eq("id", roomId)
+          .single();
+
+        if (!cancelled && !refreshError && data) {
+          setRoomStatus(data.status);
+          setCurrentQuestion(data.current_question || "");
+        }
+      }
+
+      await Promise.all([refreshPlayers(), refreshRoom()]);
 
       if (cancelled) return;
 
@@ -144,13 +187,25 @@ function App() {
             filter: `room_id=eq.${roomId}`
           },
           () => {
-            void refresh();
+            void refreshPlayers();
+          }
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "rooms",
+            filter: `id=eq.${roomId}`
+          },
+          () => {
+            void refreshRoom();
           }
         )
         .subscribe();
     }
 
-    void loadPlayers();
+    void loadRoom();
 
     return () => {
       cancelled = true;
@@ -159,6 +214,46 @@ function App() {
       }
     };
   }, [currentRoom]);
+
+  async function startGame() {
+    if (players.length < 2) {
+      setError("Для игры нужно хотя бы 2 игрока");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+
+    const question =
+      questions[Math.floor(Math.random() * questions.length)];
+
+    const { error: updateError } = await supabase
+      .from("rooms")
+      .update({
+        status: "playing",
+        current_question: question
+      })
+      .eq("code", currentRoom);
+
+    if (updateError) {
+      setError("Не удалось начать игру: " + updateError.message);
+      setLoading(false);
+      return;
+    }
+
+    setRoomStatus("playing");
+    setCurrentQuestion(question);
+    setLoading(false);
+  }
+
+  function leaveRoom() {
+    setCurrentRoom("");
+    setPlayers([]);
+    setCurrentQuestion("");
+    setRoomStatus("waiting");
+    setError("");
+    setScreen("home");
+  }
 
   return (
     <main className="app">
@@ -272,41 +367,70 @@ function App() {
 
       {screen === "room" && (
         <section className="panel">
-          <div className="big-emoji">🎉</div>
-          <h1>Комната создана!</h1>
-          <p>Отправь друзьям код комнаты:</p>
+          {roomStatus === "waiting" ? (
+            <>
+              <div className="big-emoji">🎉</div>
+              <h1>Комната создана!</h1>
+              <p>Отправь друзьям код комнаты:</p>
 
-          <h1 className="room-code">{currentRoom}</h1>
+              <h1 className="room-code">{currentRoom}</h1>
 
-          <button
-            className="secondary"
-            onClick={() => {
-              void navigator.clipboard.writeText(currentRoom);
-            }}
-          >
-            📋 Скопировать код
-          </button>
+              <button
+                className="secondary"
+                onClick={() => {
+                  void navigator.clipboard.writeText(currentRoom);
+                }}
+              >
+                📋 Скопировать код
+              </button>
 
-          <h2>Игроки ({players.length})</h2>
+              <h2>Игроки ({players.length})</h2>
 
-          <div className="player-list">
-            {players.map((player) => (
-              <div className="player" key={player.id}>
-                👤 {player.name}
+              <div className="player-list">
+                {players.map((player) => (
+                  <div className="player" key={player.id}>
+                    👤 {player.name}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
 
-          <p>Ожидаем остальных игроков...</p>
+              <p>Ожидаем остальных игроков...</p>
 
-          <button
-            className="back"
-            onClick={() => {
-              setCurrentRoom("");
-              setPlayers([]);
-              setScreen("home");
-            }}
-          >
+              {error && <p className="error">{error}</p>}
+
+              <button
+                className="primary"
+                disabled={loading}
+                onClick={startGame}
+              >
+                {loading ? "Запускаем..." : "🚀 Начать игру"}
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="big-emoji">🎭</div>
+              <div className="eyebrow">ИГРА НАЧАЛАСЬ</div>
+              <h1>Кто из вас?</h1>
+
+              <div className="hero">
+                <h2>{currentQuestion || "Загружаем вопрос..."}</h2>
+              </div>
+
+              <h2>Участники ({players.length})</h2>
+
+              <div className="player-list">
+                {players.map((player) => (
+                  <div className="player" key={player.id}>
+                    👤 {player.name}
+                  </div>
+                ))}
+              </div>
+
+              <p>Обсудите вопрос с друзьями!</p>
+            </>
+          )}
+
+          <button className="back" onClick={leaveRoom}>
             Выйти
           </button>
         </section>
