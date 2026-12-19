@@ -251,3 +251,22 @@ footer {
     font-size: 19px;
   }
 }
+
+.player-winner {
+  background: linear-gradient(135deg, #59451c, #302416) !important;
+  border: 1px solid #e8b94f !important;
+  box-shadow: 0 0 20px #e8b94f33;
+  position: relative;
+}
+
+.winner-label {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 5px 9px;
+  border-radius: 20px;
+  background: #e8b94f22;
+  color: #ffd76a;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 1px;
+}
