@@ -640,6 +640,7 @@ function App() {
           ) : (
             <>
               <div className="big-emoji">🎭</div>
+
               <div className="eyebrow">
                 РАУНД {roundNumber}
               </div>
@@ -695,22 +696,46 @@ function App() {
                   <h2>🏆 Результаты голосования</h2>
 
                   <div className="player-list">
-                    {players
-                      .map((player) => ({
-                        ...player,
-                        votes: Number(
-                          voteResults.find(
-                            (result) => result.player_id === player.id
-                          )?.vote_count || 0
-                        )
-                      }))
-                      .sort((a, b) => b.votes - a.votes)
-                      .map((player, index) => (
-                        <div className="player" key={player.id}>
-                          {index === 0 && player.votes > 0 ? "🏆 " : "👤 "}
-                          {player.name} — {player.votes} голосов
-                        </div>
-                      ))}
+                    {(() => {
+                      const results = players
+                        .map((player) => ({
+                          ...player,
+                          votes: Number(
+                            voteResults.find(
+                              (result) => result.player_id === player.id
+                            )?.vote_count || 0
+                          )
+                        }))
+                        .sort((a, b) => b.votes - a.votes);
+
+                      const maxVotes = Math.max(
+                        0,
+                        ...results.map((player) => player.votes)
+                      );
+
+                      return results.map((player) => {
+                        const winner =
+                          maxVotes > 0 && player.votes === maxVotes;
+
+                        return (
+                          <div
+                            className={`player ${winner ? "player-winner" : ""}`}
+                            key={player.id}
+                          >
+                            {winner ? "🏆 " : "👤 "}
+                            {player.name}
+                            {winner ? " 👑" : ""}
+                            {" — "}
+                            {player.votes} голосов
+                            {winner && (
+                              <span className="winner-label">
+                                ЛИДЕР
+                              </span>
+                            )}
+                          </div>
+                        );
+                      });
+                    })()}
                   </div>
 
                   {isHost ? (
