@@ -103,48 +103,60 @@ function App() {
   useEffect(() => {
     if (!currentRoom) return;
 
-    let channel: ReturnType<typeof supabase.channel>;
+    let channel: ReturnType<typeof supabase.channel> | undefined;
+    let cancelled = false;
 
     async function loadPlayers() {
-      const { data: room } = await supabase
+      const { data: room, error: roomError } = await supabase
         .from("rooms")
         .select("id")
         .eq("code", currentRoom)
         .single();
 
-      if (!room) return;
+      if (cancelled || roomError || !room) return;
+
+      const roomId = room.id;
 
       async function refresh() {
-        const { data } = await supabase
+        const { data, error: playersError } = await supabase
           .from("players")
           .select("id, name")
-          .eq("room_id", room.id)
+          .eq("room_id", roomId)
           .order("joined_at");
 
-        if (data) setPlayers(data);
+        if (!cancelled && !playersError && data) {
+          setPlayers(data);
+        }
       }
 
       await refresh();
 
+      if (cancelled) return;
+
       channel = supabase
-        .channel(`room-${room.id}`)
+        .channel(`room-${roomId}`)
         .on(
           "postgres_changes",
           {
             event: "*",
             schema: "public",
             table: "players",
-            filter: `room_id=eq.${room.id}`
+            filter: `room_id=eq.${roomId}`
           },
-          refresh
+          () => {
+            void refresh();
+          }
         )
         .subscribe();
     }
 
-    loadPlayers();
+    void loadPlayers();
 
     return () => {
-      if (channel) supabase.removeChannel(channel);
+      cancelled = true;
+      if (channel) {
+        void supabase.removeChannel(channel);
+      }
     };
   }, [currentRoom]);
 
@@ -162,22 +174,36 @@ function App() {
         <section className="home">
           <div className="hero">
             <div className="eyebrow">🎉 PARTY GAME</div>
-            <h1>Насколько хорошо<br />ты знаешь друзей?</h1>
-            <p>Самые неожиданные вопросы, тайные голоса и много смеха.</p>
+            <h1>
+              Насколько хорошо
+              <br />
+              ты знаешь друзей?
+            </h1>
+            <p>
+              Самые неожиданные вопросы,
+              тайные голоса и много смеха.
+            </p>
             <div className="hero-emoji">🎭</div>
           </div>
 
           <div className="buttons">
-            <button className="primary" onClick={() => {
-              setError("");
-              setScreen("create");
-            }}>
+            <button
+              className="primary"
+              onClick={() => {
+                setError("");
+                setScreen("create");
+              }}
+            >
               🎮 Создать игру
             </button>
-            <button className="secondary" onClick={() => {
-              setError("");
-              setScreen("join");
-            }}>
+
+            <button
+              className="secondary"
+              onClick={() => {
+                setError("");
+                setScreen("join");
+              }}
+            >
               🚀 Присоединиться
             </button>
           </div>
@@ -195,7 +221,10 @@ function App() {
           <div className="big-emoji">
             {screen === "create" ? "🎮" : "🚀"}
           </div>
-          <h1>{screen === "create" ? "Создать игру" : "Войти в игру"}</h1>
+
+          <h1>
+            {screen === "create" ? "Создать игру" : "Войти в игру"}
+          </h1>
 
           <input
             value={name}
@@ -207,7 +236,9 @@ function App() {
           {screen === "join" && (
             <input
               value={roomCode}
-              onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+              onChange={(e) =>
+                setRoomCode(e.target.value.toUpperCase())
+              }
               placeholder="КОД КОМНАТЫ"
               maxLength={8}
             />
@@ -220,13 +251,20 @@ function App() {
             disabled={loading}
             onClick={screen === "create" ? createGame : joinGame}
           >
-            {loading ? "Подожди..." : screen === "create" ? "Создать комнату" : "Войти"}
+            {loading
+              ? "Подожди..."
+              : screen === "create"
+                ? "Создать комнату"
+                : "Войти"}
           </button>
 
-          <button className="back" onClick={() => {
-            setError("");
-            setScreen("home");
-          }}>
+          <button
+            className="back"
+            onClick={() => {
+              setError("");
+              setScreen("home");
+            }}
+          >
             Назад
           </button>
         </section>
@@ -237,15 +275,20 @@ function App() {
           <div className="big-emoji">🎉</div>
           <h1>Комната создана!</h1>
           <p>Отправь друзьям код комнаты:</p>
+
           <h1 className="room-code">{currentRoom}</h1>
+
           <button
             className="secondary"
-            onClick={() => navigator.clipboard.writeText(currentRoom)}
+            onClick={() => {
+              void navigator.clipboard.writeText(currentRoom);
+            }}
           >
             📋 Скопировать код
           </button>
 
           <h2>Игроки ({players.length})</h2>
+
           <div className="player-list">
             {players.map((player) => (
               <div className="player" key={player.id}>
@@ -255,11 +298,15 @@ function App() {
           </div>
 
           <p>Ожидаем остальных игроков...</p>
-          <button className="back" onClick={() => {
-            setCurrentRoom("");
-            setPlayers([]);
-            setScreen("home");
-          }}>
+
+          <button
+            className="back"
+            onClick={() => {
+              setCurrentRoom("");
+              setPlayers([]);
+              setScreen("home");
+            }}
+          >
             Выйти
           </button>
         </section>
